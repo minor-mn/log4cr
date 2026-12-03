@@ -75,6 +75,20 @@ describe Log4cr::JsonLayout do
     parse(lines[1])["thrown"]["message"].as_s.should eq("x")
   end
 
+  it "formats timestamps as ISO 8601 or custom DateFormat when timestamp_format is set" do
+    iso = parse(json_line(make_event, Log4cr::JsonLayout.new(timestamp_format: "ISO8601")))
+    iso["timestamp"].as_s.should eq("2026-03-04T05:06:07.089Z")
+    iso["instant"]?.should be_nil
+    iso["timeMillis"]?.should be_nil
+
+    jst_time = Time.local(2026, 3, 4, 14, 6, 7, nanosecond: 89_000_000, location: Time::Location.fixed(9 * 3600))
+    jst = parse(json_line(make_event(time: jst_time), Log4cr::JsonLayout.new(timestamp_format: "iso8601")))
+    jst["timestamp"].as_s.should eq("2026-03-04T14:06:07.089+09:00")
+
+    custom = parse(json_line(make_event, Log4cr::JsonLayout.new(timestamp_format: "yyyy/MM/dd HH:mm:ss")))
+    custom["timestamp"].as_s.should eq("2026/03/04 05:06:07")
+  end
+
   it "is configured from YAML" do
     config = Log4cr::YamlConfiguration.new(<<-YAML)
       Configuration:
@@ -84,6 +98,7 @@ describe Log4cr::JsonLayout do
             JsonLayout:
               locationInfo: true
               stacktraceAsString: true
+              timestampFormat: ISO8601
               KeyValuePair:
                 - {key: service, value: api}
           File:
@@ -95,9 +110,11 @@ describe Log4cr::JsonLayout do
     layout.location_info?.should be_true
     layout.stacktrace_as_string?.should be_true
     layout.include_stacktrace?.should be_true
+    layout.timestamp_format.should eq("ISO8601")
     layout.additional_fields.should eq({"service" => "api"})
     plain = config.appender("Plain").layout.as(Log4cr::JsonLayout)
     plain.location_info?.should be_false
+    plain.timestamp_format.should be_nil
     plain.additional_fields.should be_empty
   end
 end

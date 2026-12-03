@@ -125,6 +125,7 @@ module Log4cr
         include_stacktrace: bool(node, "includeStacktrace", true),
         stacktrace_as_string: bool(node, "stacktraceAsString", false),
         include_time_millis: bool(node, "includeTimeMillis", false),
+        timestamp_format: string(node, "timestampFormat"),
         additional_fields: fields)
     end
 

@@ -137,6 +137,7 @@ Log4cr::FileAppender.new("Json", "logs/app.ndjson",
 | `include_stacktrace` (`includeStacktrace`) | `true` | `false` leaves `extendedStackTrace` out of `thrown` |
 | `stacktrace_as_string` (`stacktraceAsString`) | `false` | Writes `extendedStackTrace` as one string instead of an array of frames |
 | `include_time_millis` (`includeTimeMillis`) | `false` | Writes `"timeMillis"` instead of `"instant"` |
+| `timestamp_format` (`timestampFormat`) | none | Writes `"timestamp"` formatted with a `DateFormat` pattern, or `"ISO8601"` (`yyyy-MM-dd'T'HH:mm:ss.SSSXXX`) |
 | `additional_fields` (`KeyValuePair`) | none | Extra string fields added to every event |
 
 An exception's `cause` is written as a nested `"cause"` object inside `thrown`.

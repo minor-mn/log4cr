@@ -13,19 +13,31 @@ module Log4cr
   # * *include_stacktrace*: when false, `thrown` has no `extendedStackTrace`.
   # * *stacktrace_as_string*: `extendedStackTrace` as one string instead of an array of frames.
   # * *include_time_millis*: `"timeMillis"` instead of `"instant"`.
+  # * *timestamp_format*: formats the time as a `"timestamp"` string using a
+  #   `DateFormat` pattern, or `"ISO8601"` (`yyyy-MM-dd'T'HH:mm:ss.SSSXXX`).
+  #   Takes precedence over *include_time_millis* and `"instant"`.
   # * *additional_fields*: extra string fields added to every event (Log4j's `KeyValuePair`).
   #
   # The exception's `cause` is written as a nested `"cause"` object.
   class JsonLayout < Layout
+    ISO8601_PATTERN = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"
+
     getter? location_info : Bool
     getter? include_stacktrace : Bool
     getter? stacktrace_as_string : Bool
     getter? include_time_millis : Bool
+    getter timestamp_format : String?
     getter additional_fields : Hash(String, String)
+    @date_format : DateFormat?
 
     def initialize(*, @location_info : Bool = false, @include_stacktrace : Bool = true,
                    @stacktrace_as_string : Bool = false, @include_time_millis : Bool = false,
+                   @timestamp_format : String? = nil,
                    @additional_fields : Hash(String, String) = {} of String => String)
+      if pattern = @timestamp_format
+        resolved = pattern.compare("ISO8601", case_insensitive: true) == 0 ? ISO8601_PATTERN : pattern
+        @date_format = DateFormat.new(resolved)
+      end
     end
 
     def format(event : LogEvent, io : IO) : Nil
@@ -47,7 +59,9 @@ module Log4cr
     end
 
     private def write_time(json : JSON::Builder, time : Time) : Nil
-      if include_time_millis?
+      if format = @date_format
+        json.field "timestamp", format.format(time)
+      elsif include_time_millis?
         json.field "timeMillis", time.to_unix_ms
       else
         json.field "instant" do
