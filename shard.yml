@@ -6,3 +6,4 @@ description: |
   PatternLayout, Console/File appenders and YAML configuration.
 
 crystal: ">= 1.10.0"
+license: MIT
