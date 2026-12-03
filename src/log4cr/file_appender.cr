@@ -1,0 +1,36 @@
+module Log4cr
+  # Writes to a file, equivalent of Log4j's `FileAppender`.
+  #
+  # The file (and missing parent directories) is opened on `start` and closed
+  # on `stop`. With `append: false` the file is truncated when opened.
+  class FileAppender < OutputStreamAppender
+    getter file_name : String
+    getter? append : Bool
+
+    def initialize(name : String, @file_name : String, layout : Layout = PatternLayout.new, *, @append : Bool = true, immediate_flush : Bool = true)
+      super(name, nil, layout, immediate_flush: immediate_flush)
+    end
+
+    def start : Nil
+      @mutex.synchronize { @io ||= open_file(@append) }
+      super
+    end
+
+    def stop : Nil
+      super
+      @mutex.synchronize { close_file }
+    end
+
+    # Opens the file, creating missing parent directories; called with the mutex held.
+    private def open_file(append : Bool) : File
+      Dir.mkdir_p(File.dirname(@file_name))
+      File.new(@file_name, append ? "a" : "w")
+    end
+
+    # Called with the mutex held.
+    private def close_file : Nil
+      @io.try &.close
+      @io = nil
+    end
+  end
+end

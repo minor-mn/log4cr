@@ -1,0 +1,8 @@
+name: log4cr
+version: 0.0.1
+
+description: |
+  A Crystal port of Apache Log4j 2 (core): hierarchical loggers, levels,
+  PatternLayout, Console/File appenders and YAML configuration.
+
+crystal: ">= 1.10.0"

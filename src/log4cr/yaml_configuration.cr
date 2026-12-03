@@ -1,0 +1,180 @@
+require "yaml"
+
+module Log4cr
+  # Configuration read from YAML in the same structure as `log4j2.yaml`.
+  # Keys are case-insensitive.
+  #
+  # ```yaml
+  # Configuration:
+  #   Appenders:
+  #     Console:
+  #       name: Console
+  #       target: SYSTEM_OUT
+  #       PatternLayout:
+  #         pattern: "%d{HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"
+  #     File:
+  #       name: File
+  #       fileName: logs/app.log
+  #       append: true
+  #       PatternLayout:
+  #         pattern: "%d %p %c - %m%n"
+  #     RollingFile:
+  #       name: Rolling
+  #       fileName: logs/app.log
+  #       filePattern: "logs/app-%i.log.gz"
+  #       Policies:
+  #         SizeBasedTriggeringPolicy:
+  #           size: 10 MB
+  #       DefaultRolloverStrategy:
+  #         max: 5
+  #   Loggers:
+  #     Root:
+  #       level: info
+  #       AppenderRef:
+  #         ref: Console
+  #     Logger:
+  #       - name: MyApp::Db
+  #         level: debug
+  #         additivity: false
+  #         AppenderRef:
+  #           - ref: File
+  #             level: info
+  # ```
+  class YamlConfiguration < Configuration
+    getter source : String?
+
+    def self.from_file(path : String | Path) : YamlConfiguration
+      new(File.read(path), path.to_s)
+    end
+
+    def initialize(yaml : String, @source : String? = nil)
+      super()
+      root = get(YAML.parse(yaml), "Configuration") || raise ConfigurationError.new("Missing top-level 'Configuration' key")
+
+      if appenders = get(root, "Appenders")
+        (appenders.as_h? || raise ConfigurationError.new("'Appenders' must be a mapping")).each do |type, specs|
+          list(specs).each { |spec| add_appender(build_appender(type.as_s, spec)) }
+        end
+      end
+
+      if loggers = get(root, "Loggers")
+        if spec = get(loggers, "Root")
+          if level = level(spec)
+            root_logger.level = level
+          end
+          attach_appenders(root_logger, spec)
+        end
+
+        list(get(loggers, "Logger")).each do |spec|
+          config = LoggerConfig.new(required(spec, "name", "Logger"), level(spec), additive: bool(spec, "additivity", true))
+          attach_appenders(config, spec)
+          add_logger(config)
+        end
+      end
+    end
+
+    private def build_appender(type : String, spec : YAML::Any) : Appender
+      name = required(spec, "name", "#{type} appender")
+      owner = "#{type} appender '#{name}'"
+      layout = build_layout(spec)
+      immediate_flush = bool(spec, "immediateFlush", true)
+      case type.downcase
+      when "console"
+        target = ConsoleAppender::Target.from_string(string(spec, "target") || "SYSTEM_OUT")
+        ConsoleAppender.new(name, layout, target: target, immediate_flush: immediate_flush)
+      when "file"
+        FileAppender.new(name, required(spec, "fileName", owner), layout,
+          append: bool(spec, "append", true), immediate_flush: immediate_flush)
+      when "rollingfile"
+        RollingFileAppender.new(name, required(spec, "fileName", owner), required(spec, "filePattern", owner), layout,
+          policy: build_triggering_policy(owner, spec), strategy: build_rollover_strategy(spec),
+          append: bool(spec, "append", true), immediate_flush: immediate_flush)
+      else
+        raise ConfigurationError.new("Unknown appender type: #{type}")
+      end
+    end
+
+    private def build_layout(spec : YAML::Any) : Layout
+      node = get(spec, "PatternLayout")
+      return PatternLayout.new unless node
+      if pattern = node.as_s?
+        return PatternLayout.new(pattern)
+      end
+      PatternLayout.new(string(node, "pattern") || PatternLayout::DEFAULT_CONVERSION_PATTERN,
+        always_write_exceptions: bool(node, "alwaysWriteExceptions", true))
+    end
+
+    # `SizeBasedTriggeringPolicy` either under `Policies` or directly under the appender.
+    private def build_triggering_policy(owner : String, spec : YAML::Any) : SizeBasedTriggeringPolicy
+      node = get(get(spec, "Policies"), "SizeBasedTriggeringPolicy") || get(spec, "SizeBasedTriggeringPolicy")
+      raise ConfigurationError.new("#{owner} requires a SizeBasedTriggeringPolicy") unless node
+      string(node, "size").try { |size| SizeBasedTriggeringPolicy.new(size) } || SizeBasedTriggeringPolicy.new
+    end
+
+    private def build_rollover_strategy(spec : YAML::Any) : DefaultRolloverStrategy
+      node = get(spec, "DefaultRolloverStrategy")
+      return DefaultRolloverStrategy.new unless node
+      DefaultRolloverStrategy.new(
+        max: integer(node, "max") || DefaultRolloverStrategy::DEFAULT_MAX,
+        min: integer(node, "min") || 1,
+        file_index: string(node, "fileIndex").try { |v| DefaultRolloverStrategy::FileIndex.from_string(v) } ||
+                    DefaultRolloverStrategy::FileIndex::Max)
+    end
+
+    # Attaches the appenders named by `AppenderRef` (a name, a mapping with
+    # `ref` and optional `level`, or a list of either).
+    private def attach_appenders(config : LoggerConfig, spec : YAML::Any) : Nil
+      list(get(spec, "AppenderRef")).each do |ref|
+        if name = ref.as_s?
+          config.add_appender(appender(name))
+        else
+          config.add_appender(appender(required(ref, "ref", "AppenderRef")), level(ref))
+        end
+      end
+    end
+
+    private def level(node : YAML::Any?) : Level?
+      string(node, "level").try do |name|
+        Level.get_level(name) || raise ConfigurationError.new("Unknown level: #{name}")
+      end
+    end
+
+    private def required(node : YAML::Any?, key : String, owner : String) : String
+      string(node, key) || raise ConfigurationError.new("#{owner} requires '#{key}'")
+    end
+
+    private def integer(node : YAML::Any?, key : String) : Int32?
+      value = string(node, key) || return nil
+      value.to_i? || raise ConfigurationError.new("'#{key}' must be an integer: #{value}")
+    end
+
+    private def get(node : YAML::Any?, key : String) : YAML::Any?
+      hash = node.try(&.as_h?) || return nil
+      hash.each do |k, v|
+        return v if k.as_s?.try(&.compare(key, case_insensitive: true)) == 0
+      end
+      nil
+    end
+
+    private def list(node : YAML::Any?) : Array(YAML::Any)
+      return [] of YAML::Any if node.nil? || node.raw.nil?
+      node.as_a? || [node]
+    end
+
+    private def string(node : YAML::Any?, key : String) : String?
+      value = get(node, key)
+      return nil if value.nil? || value.raw.nil?
+      value.raw.to_s
+    end
+
+    private def bool(node : YAML::Any?, key : String, default : Bool) : Bool
+      value = string(node, key)
+      return default unless value
+      case value.downcase
+      when "true"  then true
+      when "false" then false
+      else              raise ConfigurationError.new("'#{key}' must be true or false: #{value}")
+      end
+    end
+  end
+end
