@@ -118,6 +118,42 @@ Log4cr::RollingFileAppender.new("Rolling", "logs/app.log", "logs/app-%i.log.gz",
   - `min`: the newest archive is always `min`. Older ones shift up, and any past `max` is deleted.
 - Sizes: `1024`, `500KB`, `10 MB`, `1.5GB` (1 KB = 1024 bytes)
 
+### JSON Lines (NDJSON)
+
+`JsonLayout` writes each event as one compact JSON object followed by `\n`. Field names follow Log4j 2's `JsonLayout` with `compact="true" eventEol="true"`.
+
+```crystal
+Log4cr::FileAppender.new("Json", "logs/app.ndjson",
+  Log4cr::JsonLayout.new(location_info: true, additional_fields: {"service" => "api"}))
+```
+
+```json
+{"instant":{"epochSecond":1796317581,"nanoOfSecond":396204000},"thread":"main","level":"ERROR","loggerName":"MyApp::Db","message":"query failed","thrown":{"name":"IO::Error","message":"connection lost","extendedStackTrace":["src/db.cr:15:3 in 'query'"]},"source":{"file":"db.cr","line":17},"service":"api"}
+```
+
+| Option (YAML attribute) | Default | Effect |
+|---|---|---|
+| `location_info` (`locationInfo`) | `false` | Adds `"source": {"file", "line"}` |
+| `include_stacktrace` (`includeStacktrace`) | `true` | `false` leaves `extendedStackTrace` out of `thrown` |
+| `stacktrace_as_string` (`stacktraceAsString`) | `false` | Writes `extendedStackTrace` as one string instead of an array of frames |
+| `include_time_millis` (`includeTimeMillis`) | `false` | Writes `"timeMillis"` instead of `"instant"` |
+| `additional_fields` (`KeyValuePair`) | none | Extra string fields added to every event |
+
+An exception's `cause` is written as a nested `"cause"` object inside `thrown`.
+
+In YAML, use `JsonLayout` in place of `PatternLayout`:
+
+```yaml
+File:
+  name: Json
+  fileName: logs/app.ndjson
+  JsonLayout:
+    locationInfo: true
+    KeyValuePair:
+      - key: service
+        value: api
+```
+
 ## Mapping from Log4j 2
 
 | Log4j 2 | log4cr |
@@ -149,7 +185,7 @@ Format modifiers such as `%-5p`, `%20.30c` and `%.-10m` are supported.
 
 ## Not implemented (outside the core)
 
-Filters, rollover triggers other than size (such as time-based), AsyncAppender, other layouts such as JSON, Markers, ThreadContext (MDC/NDC), `${...}` property substitution, properties-format configuration, and automatic reloading of the configuration.
+Filters, rollover triggers other than size (such as time-based), AsyncAppender, layouts other than PatternLayout and JsonLayout, Markers, ThreadContext (MDC/NDC), `${...}` property substitution, properties-format configuration, and automatic reloading of the configuration.
 
 ## Development
 

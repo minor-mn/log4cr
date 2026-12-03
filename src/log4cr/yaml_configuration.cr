@@ -12,12 +12,19 @@ module Log4cr
   #       target: SYSTEM_OUT
   #       PatternLayout:
   #         pattern: "%d{HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"
-  #     File:
-  #       name: File
-  #       fileName: logs/app.log
-  #       append: true
-  #       PatternLayout:
-  #         pattern: "%d %p %c - %m%n"
+  #     File:                     # a list when there are several of one type
+  #       - name: File
+  #         fileName: logs/app.log
+  #         append: true
+  #         PatternLayout:
+  #           pattern: "%d %p %c - %m%n"
+  #       - name: Json
+  #         fileName: logs/app.ndjson
+  #         JsonLayout:
+  #           locationInfo: true
+  #           KeyValuePair:
+  #             - key: service
+  #               value: api
   #     RollingFile:
   #       name: Rolling
   #       fileName: logs/app.log
@@ -95,6 +102,9 @@ module Log4cr
     end
 
     private def build_layout(spec : YAML::Any) : Layout
+      if json = get(spec, "JsonLayout")
+        return build_json_layout(json)
+      end
       node = get(spec, "PatternLayout")
       return PatternLayout.new unless node
       if pattern = node.as_s?
@@ -102,6 +112,20 @@ module Log4cr
       end
       PatternLayout.new(string(node, "pattern") || PatternLayout::DEFAULT_CONVERSION_PATTERN,
         always_write_exceptions: bool(node, "alwaysWriteExceptions", true))
+    end
+
+    # `JsonLayout` attributes, plus `KeyValuePair` entries (`{key: ..., value: ...}`) as additional fields.
+    private def build_json_layout(node : YAML::Any) : JsonLayout
+      fields = {} of String => String
+      list(get(node, "KeyValuePair")).each do |pair|
+        fields[required(pair, "key", "KeyValuePair")] = string(pair, "value") || ""
+      end
+      JsonLayout.new(
+        location_info: bool(node, "locationInfo", false),
+        include_stacktrace: bool(node, "includeStacktrace", true),
+        stacktrace_as_string: bool(node, "stacktraceAsString", false),
+        include_time_millis: bool(node, "includeTimeMillis", false),
+        additional_fields: fields)
     end
 
     # `SizeBasedTriggeringPolicy` either under `Policies` or directly under the appender.

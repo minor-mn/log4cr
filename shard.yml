@@ -1,5 +1,5 @@
 name: log4cr
-version: 0.0.3
+version: 0.0.4
 
 description: |
   A Crystal port of Apache Log4j 2 (core): hierarchical loggers, levels,
