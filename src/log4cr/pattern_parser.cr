@@ -3,28 +3,6 @@ module Log4cr
   module PatternParser
     extend self
 
-    # Builds a converter from the `{...}` options that follow its name.
-    alias Factory = Array(String) -> PatternConverter
-
-    # Every name of each conversion specifier and how to build its converter.
-    FACTORIES = {
-      {"d", "date"}                       => Factory.new { |options| DatePatternConverter.new(options) },
-      {"p", "level"}                      => Factory.new { |_options| LevelPatternConverter.new },
-      {"c", "logger"}                     => Factory.new { |options| LoggerPatternConverter.new(options[0]?) },
-      {"m", "msg", "message"}             => Factory.new { |_options| MessagePatternConverter.new },
-      {"n"}                               => Factory.new { |_options| LineSeparatorPatternConverter.new },
-      {"t", "thread", "tn", "threadName"} => Factory.new { |_options| ThreadNamePatternConverter.new },
-      {"ex", "exception", "throwable"}    => Factory.new { |options| ThrowablePatternConverter.new(options[0]?) },
-      {"F", "file"}                       => Factory.new { |_options| FileLocationPatternConverter.new },
-      {"L", "line"}                       => Factory.new { |_options| LineLocationPatternConverter.new },
-      {"r", "relative"}                   => Factory.new { |_options| RelativeTimePatternConverter.new },
-    }
-
-    # `FACTORIES` keyed by each single name.
-    CONVERTERS = FACTORIES.each_with_object({} of String => Factory) do |(names, factory), converters|
-      names.each { |name| converters[name] = factory }
-    end
-
     def parse(pattern : String) : Array(PatternFormatter)
       formatters = [] of PatternFormatter
       literal = [] of Char
@@ -67,7 +45,7 @@ module Log4cr
         end
 
         flush.call
-        formatters << PatternFormatter.new(CONVERTERS[name].call(options), info)
+        formatters << PatternFormatter.new(build_converter(name, options), info)
         literal.concat(rest.chars)
       end
       flush.call
@@ -105,7 +83,7 @@ module Log4cr
       end
       word = chars[start...i].join
       len = word.size
-      while len > 0 && !CONVERTERS.has_key?(word[0, len])
+      while len > 0 && !known_converter?(word[0, len])
         len -= 1
       end
       raise ConfigurationError.new("Unrecognized conversion specifier '%#{word}' in: #{pattern}") if len == 0
@@ -134,6 +112,41 @@ module Log4cr
         i += 1
       end
       raise ConfigurationError.new("Unterminated '{' in: #{pattern}")
+    end
+
+    private def known_converter?(name : String) : Bool
+      case name
+      when "d", "date",
+           "p", "level",
+           "c", "logger",
+           "m", "msg", "message",
+           "n",
+           "t", "thread", "tn", "threadName",
+           "ex", "exception", "throwable",
+           "F", "file",
+           "L", "line",
+           "r", "relative"
+        true
+      else
+        false
+      end
+    end
+
+    private def build_converter(name : String, options : Array(String)) : PatternConverter
+      case name
+      when "d", "date"                       then DatePatternConverter.new(options)
+      when "p", "level"                      then LevelPatternConverter.new
+      when "c", "logger"                     then LoggerPatternConverter.new(options[0]?)
+      when "m", "msg", "message"             then MessagePatternConverter.new
+      when "n"                               then LineSeparatorPatternConverter.new
+      when "t", "thread", "tn", "threadName" then ThreadNamePatternConverter.new
+      when "ex", "exception", "throwable"    then ThrowablePatternConverter.new(options[0]?)
+      when "F", "file"                       then FileLocationPatternConverter.new
+      when "L", "line"                       then LineLocationPatternConverter.new
+      when "r", "relative"                   then RelativeTimePatternConverter.new
+      else
+        raise ConfigurationError.new("Unrecognized conversion specifier '%#{name}'")
+      end
     end
   end
 end
