@@ -1,4 +1,5 @@
-require "yaml"
+require "json"
+require "libyaml"
 
 module Log4cr
   # Configuration read from YAML in the same structure as `log4j2.yaml`.
@@ -56,11 +57,11 @@ module Log4cr
 
     def initialize(yaml : String, @source : String? = nil)
       super()
-      root = get(YAML.parse(yaml), "Configuration") || raise ConfigurationError.new("Missing top-level 'Configuration' key")
+      root = get(Libyaml.to_json_any(yaml), "Configuration") || raise ConfigurationError.new("Missing top-level 'Configuration' key")
 
       if appenders = get(root, "Appenders")
         (appenders.as_h? || raise ConfigurationError.new("'Appenders' must be a mapping")).each do |type, specs|
-          list(specs).each { |spec| add_appender(build_appender(type.as_s, spec)) }
+          list(specs).each { |spec| add_appender(build_appender(type, spec)) }
         end
       end
 
@@ -80,7 +81,7 @@ module Log4cr
       end
     end
 
-    private def build_appender(type : String, spec : YAML::Any) : Appender
+    private def build_appender(type : String, spec : JSON::Any) : Appender
       name = required(spec, "name", "#{type} appender")
       owner = "#{type} appender '#{name}'"
       layout = build_layout(spec)
@@ -101,7 +102,7 @@ module Log4cr
       end
     end
 
-    private def build_layout(spec : YAML::Any) : Layout
+    private def build_layout(spec : JSON::Any) : Layout
       if json = get(spec, "JsonLayout")
         return build_json_layout(json)
       end
@@ -115,7 +116,7 @@ module Log4cr
     end
 
     # `JsonLayout` attributes, plus `KeyValuePair` entries (`{key: ..., value: ...}`) as additional fields.
-    private def build_json_layout(node : YAML::Any) : JsonLayout
+    private def build_json_layout(node : JSON::Any) : JsonLayout
       fields = {} of String => String
       list(get(node, "KeyValuePair")).each do |pair|
         fields[required(pair, "key", "KeyValuePair")] = string(pair, "value") || ""
@@ -130,13 +131,13 @@ module Log4cr
     end
 
     # `SizeBasedTriggeringPolicy` either under `Policies` or directly under the appender.
-    private def build_triggering_policy(owner : String, spec : YAML::Any) : SizeBasedTriggeringPolicy
+    private def build_triggering_policy(owner : String, spec : JSON::Any) : SizeBasedTriggeringPolicy
       node = get(get(spec, "Policies"), "SizeBasedTriggeringPolicy") || get(spec, "SizeBasedTriggeringPolicy")
       raise ConfigurationError.new("#{owner} requires a SizeBasedTriggeringPolicy") unless node
       string(node, "size").try { |size| SizeBasedTriggeringPolicy.new(size) } || SizeBasedTriggeringPolicy.new
     end
 
-    private def build_rollover_strategy(spec : YAML::Any) : DefaultRolloverStrategy
+    private def build_rollover_strategy(spec : JSON::Any) : DefaultRolloverStrategy
       node = get(spec, "DefaultRolloverStrategy")
       return DefaultRolloverStrategy.new unless node
       DefaultRolloverStrategy.new(
@@ -148,7 +149,7 @@ module Log4cr
 
     # Attaches the appenders named by `AppenderRef` (a name, a mapping with
     # `ref` and optional `level`, or a list of either).
-    private def attach_appenders(config : LoggerConfig, spec : YAML::Any) : Nil
+    private def attach_appenders(config : LoggerConfig, spec : JSON::Any) : Nil
       list(get(spec, "AppenderRef")).each do |ref|
         if name = ref.as_s?
           config.add_appender(appender(name))
@@ -158,41 +159,41 @@ module Log4cr
       end
     end
 
-    private def level(node : YAML::Any?) : Level?
+    private def level(node : JSON::Any?) : Level?
       string(node, "level").try do |name|
         Level.get_level(name) || raise ConfigurationError.new("Unknown level: #{name}")
       end
     end
 
-    private def required(node : YAML::Any?, key : String, owner : String) : String
+    private def required(node : JSON::Any?, key : String, owner : String) : String
       string(node, key) || raise ConfigurationError.new("#{owner} requires '#{key}'")
     end
 
-    private def integer(node : YAML::Any?, key : String) : Int32?
+    private def integer(node : JSON::Any?, key : String) : Int32?
       value = string(node, key) || return nil
       value.to_i? || raise ConfigurationError.new("'#{key}' must be an integer: #{value}")
     end
 
-    private def get(node : YAML::Any?, key : String) : YAML::Any?
+    private def get(node : JSON::Any?, key : String) : JSON::Any?
       hash = node.try(&.as_h?) || return nil
       hash.each do |k, v|
-        return v if k.as_s?.try(&.compare(key, case_insensitive: true)) == 0
+        return v if k.compare(key, case_insensitive: true) == 0
       end
       nil
     end
 
-    private def list(node : YAML::Any?) : Array(YAML::Any)
-      return [] of YAML::Any if node.nil? || node.raw.nil?
+    private def list(node : JSON::Any?) : Array(JSON::Any)
+      return [] of JSON::Any if node.nil? || node.raw.nil?
       node.as_a? || [node]
     end
 
-    private def string(node : YAML::Any?, key : String) : String?
+    private def string(node : JSON::Any?, key : String) : String?
       value = get(node, key)
       return nil if value.nil? || value.raw.nil?
       value.raw.to_s
     end
 
-    private def bool(node : YAML::Any?, key : String, default : Bool) : Bool
+    private def bool(node : JSON::Any?, key : String, default : Bool) : Bool
       value = string(node, key)
       return default unless value
       case value.downcase
