@@ -59,7 +59,7 @@ describe Log4cr::LogManager do
   end
 
   it "matches VERSION to shard.yml" do
-    shard_version = YAML.parse(File.read(File.join(__DIR__, "..", "shard.yml")))["version"].as_s
+    shard_version = Libyaml.to_json_any(File.read(File.join(__DIR__, "..", "shard.yml")))["version"].as_s
     Log4cr::VERSION.should eq(shard_version)
   end
 
