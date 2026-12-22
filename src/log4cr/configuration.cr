@@ -30,7 +30,7 @@ module Log4cr
 
     def add_appender(appender : Appender) : Appender
       @appenders[appender.name] = appender
-      appender.start if started?
+      appender.start if started? && !appender.started?
       appender
     end
 
@@ -87,14 +87,41 @@ module Log4cr
       end
     end
 
+    # Starts the appenders that are not running yet. If one fails, those started
+    # by this call are stopped again and the exception is raised.
     def start : Nil
-      @appenders.each_value(&.start)
+      newly_started = [] of Appender
+      begin
+        @appenders.each_value do |appender|
+          next if appender.started?
+          appender.start
+          newly_started << appender
+        end
+      rescue ex
+        newly_started.each { |appender| stop_appender(appender) }
+        raise ex
+      end
       @started = true
     end
 
-    def stop : Nil
-      @appenders.each_value(&.stop)
+    # Stops the appenders, except those also used by *successor* (the
+    # configuration replacing this one). An appender that fails to stop is
+    # reported and does not keep the others from stopping.
+    def stop(successor : Configuration? = nil) : Nil
+      @appenders.each_value do |appender|
+        stop_appender(appender) unless successor.try(&.uses?(appender))
+      end
       @started = false
+    end
+
+    protected def uses?(appender : Appender) : Bool
+      @appenders.each_value.any?(&.same?(appender))
+    end
+
+    private def stop_appender(appender : Appender) : Nil
+      appender.stop
+    rescue ex
+      Log4cr.status_error("Unable to stop appender #{appender.name}", ex)
     end
 
     private def refresh_parents : Nil

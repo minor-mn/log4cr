@@ -11,6 +11,14 @@ module Log4cr
     def to_s(io : IO) : Nil
       io << formatted_message
     end
+
+    # `object.to_s`, or a description of the failure if that raises, so that
+    # logging an object never raises into the application.
+    protected def self.stringify(object) : String
+      object.to_s
+    rescue ex
+      "[!!!#{object.class.name}=>#{ex.class.name}:#{ex.message}!!!]"
+    end
   end
 
   # A plain string message; `{}` is not interpreted.
@@ -30,7 +38,7 @@ module Log4cr
     @text : String
 
     def initialize(object)
-      @text = object.to_s
+      @text = Message.stringify(object)
       @throwable = object.as?(Exception)
     end
 
@@ -68,7 +76,7 @@ module Log4cr
       case value
       when Exception then value
       when Nil       then "nil"
-      else                value.to_s
+      else                stringify(value)
       end
     end
 

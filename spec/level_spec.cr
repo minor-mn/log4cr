@@ -25,4 +25,10 @@ describe Log4cr::Level do
     Log4cr::Level.values.index!(notice).should be > Log4cr::Level.values.index!(Log4cr::Level::WARN)
     expect_raises(ArgumentError) { Log4cr::Level.for_name("NEG", -1) }
   end
+
+  it "ignores spaces around custom level names" do
+    padded = Log4cr::Level.for_name(" padded ", 360)
+    padded.name.should eq("PADDED")
+    Log4cr::Level.get_level(" padded ").should be(padded)
+  end
 end

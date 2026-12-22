@@ -3,6 +3,14 @@ module Log4cr
   module PatternParser
     extend self
 
+    # Log4j converters that are not implemented but start with the name of one
+    # that is. Without this list `%pid` would be read as `%p` followed by "id".
+    UNSUPPORTED_CONVERTERS = {
+      "class", "loggerFqcn", "magenta", "map", "marker", "markerSimpleName", "maxLen", "maxLength",
+      "mdc", "method", "nano", "notEmpty", "pid", "processId", "rEx", "rException", "rThrowable",
+      "red", "replace", "threadId", "threadPriority", "tid", "tp",
+    }
+
     def parse(pattern : String) : Array(PatternFormatter)
       formatters = [] of PatternFormatter
       literal = [] of Char
@@ -59,7 +67,7 @@ module Log4cr
         left_align = true
         i += 1
       end
-      min, i = read_int(chars, i)
+      min, i = read_int(chars, i, pattern)
       max = Int32::MAX
       left_truncate = true
       if chars[i]? == '.'
@@ -68,7 +76,7 @@ module Log4cr
           left_truncate = false
           i += 1
         end
-        value, i = read_int(chars, i)
+        value, i = read_int(chars, i, pattern)
         max = value || raise ConfigurationError.new("Missing maximum width after '.' in: #{pattern}")
       end
       {FormattingInfo.new(left_align, min || 0, max, left_truncate), i}
@@ -87,16 +95,20 @@ module Log4cr
         len -= 1
       end
       raise ConfigurationError.new("Unrecognized conversion specifier '%#{word}' in: #{pattern}") if len == 0
+      if unsupported = UNSUPPORTED_CONVERTERS.find { |name| name.size > len && word.starts_with?(name) }
+        raise ConfigurationError.new("Unsupported conversion specifier '%#{unsupported}' in: #{pattern}")
+      end
       {word[0, len], word[len..], i}
     end
 
-    private def read_int(chars : Array(Char), i : Int32) : {Int32?, Int32}
+    private def read_int(chars : Array(Char), i : Int32, pattern : String) : {Int32?, Int32}
       start = i
       while i < chars.size && chars[i].ascii_number?
         i += 1
       end
       return {nil, i} if i == start
-      {chars[start...i].join.to_i, i}
+      digits = chars[start...i].join
+      {digits.to_i? || raise(ConfigurationError.new("Width out of range '#{digits}' in: #{pattern}")), i}
     end
 
     private def read_option(chars : Array(Char), i : Int32, pattern : String) : {String, Int32}

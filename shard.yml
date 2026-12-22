@@ -1,5 +1,5 @@
 name: log4cr
-version: 0.0.7
+version: 0.0.8
 
 description: |
   A Crystal port of Apache Log4j 2 (core): hierarchical loggers, levels,
@@ -10,5 +10,6 @@ crystal: ">= 1.10.0"
 dependencies:
   libyaml:
     github: minor-mn/libyaml-cr
+    version: ~> 0.0.2
 
 license: MIT

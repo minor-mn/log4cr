@@ -1,5 +1,11 @@
 require "./spec_helper"
 
+class Unprintable
+  def to_s(io : IO) : Nil
+    raise "boom"
+  end
+end
+
 describe Log4cr::Logger do
   it "filters by level" do
     ctx, io = memory_context(level: Log4cr::Level::INFO)
@@ -130,6 +136,22 @@ describe "logger hierarchy" do
     ctx.get_logger("a.b").level.should be(Log4cr::Level::TRACE)
     child.level = nil
     child.level.should be(Log4cr::Level::TRACE)
+  end
+
+  it "logs an exception passed after a non-String message" do
+    ctx, io = memory_context("%m%ex{short}")
+    log = ctx.get_logger("x")
+    log.error(:failed, Exception.new("one"))
+    log.log(Log4cr::Level::ERROR, 42, Exception.new("two"))
+    log.error(Log4cr::SimpleMessage.new("msg"), Exception.new("three"))
+    io.to_s.should eq("failedException: one\n42Exception: two\nmsgException: three\n")
+  end
+
+  it "does not raise when an argument cannot be converted" do
+    ctx, io = memory_context("%m%n")
+    ctx.get_logger("x").info("a {} b", Unprintable.new)
+    ctx.get_logger("x").info(Unprintable.new)
+    io.to_s.should eq("a [!!!Unprintable=>Exception:boom!!!] b\n[!!!Unprintable=>Exception:boom!!!]\n")
   end
 
   it "rebinds loggers when the configuration is replaced" do

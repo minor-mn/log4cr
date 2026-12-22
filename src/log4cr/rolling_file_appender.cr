@@ -39,13 +39,17 @@ module Log4cr
   end
 
   # The archive file name pattern of a rolling appender, e.g.
-  # `logs/app-%d{yyyy-MM-dd}-%i.log.gz`. `%i` is the archive index and
+  # `logs/app-%d{yyyy-MM-dd}-%i.log.gz`. `%i` is the archive index (`%03i` pads
+  # it with zeros to 3 digits) and
   # `%d{...}` a date (default `yyyy-MM-dd`) taken from the time the rolled
   # file was started.
   class FilePattern
-    TOKEN = /%d(?:\{([^}]*)\})?|%i/
+    TOKEN = /%d(?:\{([^}]*)\})?|%(?:0(\d+))?i|(%[-.\d]+[di])/
 
-    alias Part = String | Symbol | DateFormat
+    # The archive index, padded with zeros to *width* digits.
+    record Index, width : Int32
+
+    alias Part = String | Index | DateFormat
 
     getter pattern : String
     getter? indexed : Bool = false
@@ -56,8 +60,11 @@ module Log4cr
       @pattern.scan(TOKEN) do |m|
         start = m.begin(0)
         @parts << @pattern[pos...start] if start > pos
-        if m[0] == "%i"
-          @parts << :index
+        if unsupported = m[3]?
+          raise ConfigurationError.new("Unsupported specifier '#{unsupported}' in file pattern: #{@pattern}")
+        elsif m[0].ends_with?('i')
+          width = m[2]?.try { |digits| digits.to_i? || raise ConfigurationError.new("Index width out of range in file pattern: #{@pattern}") }
+          @parts << Index.new(width || 0)
           @indexed = true
         else
           @parts << DateFormat.new(m[1]? || "yyyy-MM-dd")
@@ -76,7 +83,7 @@ module Log4cr
         @parts.each do |part|
           case part
           in String     then io << part
-          in Symbol     then io << index
+          in Index      then io << index.to_s.rjust(part.width, '0')
           in DateFormat then part.format(time, io)
           end
         end
@@ -92,8 +99,12 @@ module Log4cr
   # * `FileIndex::Min`: the newest archive is always `min`; older ones shift up
   #   and the one past `max` is deleted.
   #
-  # A pattern ending in `.gz` gzips the archive.
+  # A pattern ending in `.gz` gzips the archive. Until that is done the archive
+  # is stored uncompressed under its name plus `PENDING_SUFFIX`; it stays there
+  # if compression fails.
   class DefaultRolloverStrategy
+    PENDING_SUFFIX = ".pending"
+
     enum FileIndex
       Max
       Min
@@ -118,60 +129,89 @@ module Log4cr
       raise ConfigurationError.new("DefaultRolloverStrategy: max must be >= min") if @max < @min
     end
 
-    # Moves *file_name* to its archive name and returns that name.
+    # Moves *file_name* to its archive name, compressing it if the pattern says
+    # so, and returns that name.
     def rollover(file_name : String, pattern : FilePattern, time : Time) : String
-      target = pattern.indexed? ? make_room(pattern, time) : pattern.format(time)
-      move(file_name, target, pattern.compressed?)
+      target = archive(file_name, pattern, time)
+      compress(target) if pattern.compressed?
       target
+    end
+
+    # The quick part of `rollover`: only renames files. If the pattern is a
+    # compressed one, `compress` must be called with the returned name.
+    def archive(file_name : String, pattern : FilePattern, time : Time) : String
+      # Fails here, before any archive is touched, if the directory is unusable.
+      Dir.mkdir_p(File.dirname(pattern.format(time, @min)))
+      target = pattern.indexed? ? make_room(pattern, time) : pattern.format(time)
+      Dir.mkdir_p(File.dirname(target))
+      delete_archive(target)
+      File.rename(file_name, pattern.compressed? ? "#{target}#{PENDING_SUFFIX}" : target)
+      target
+    end
+
+    # Gzips the archive *target* left pending by `archive`. Other fibers get to
+    # run between chunks.
+    def compress(target : String) : Nil
+      pending = "#{target}#{PENDING_SUFFIX}"
+      tmp = "#{target}.tmp"
+      begin
+        File.open(tmp, "w") do |output|
+          Compress::Gzip::Writer.open(output) do |gzip|
+            File.open(pending) do |input|
+              buffer = Bytes.new(64 * 1024)
+              while (count = input.read(buffer)) > 0
+                gzip.write(buffer[0, count])
+                Fiber.yield
+              end
+            end
+          end
+        end
+        File.rename(tmp, target)
+      rescue ex
+        File.delete?(tmp)
+        raise ex
+      end
+      File.delete(pending)
     end
 
     private def make_room(pattern : FilePattern, time : Time) : String
       archive = ->(i : Int32) { pattern.format(time, i) }
       case @file_index
       in .max?
-        highest = (@min..@max).reverse_each.find { |i| File.exists?(archive.call(i)) }
+        highest = (@min..@max).reverse_each.find { |i| archived?(archive.call(i)) }
         return archive.call(@min) unless highest
         return archive.call(highest + 1) if highest < @max
-        File.delete?(archive.call(@min))
+        delete_archive(archive.call(@min))
         (@min + 1..@max).each { |i| rename(archive.call(i), archive.call(i - 1)) }
         archive.call(@max)
       in .min?
-        File.delete?(archive.call(@max))
+        delete_archive(archive.call(@max))
         (@max - 1).downto(@min) { |i| rename(archive.call(i), archive.call(i + 1)) }
         archive.call(@min)
       end
     end
 
-    private def move(source : String, target : String, compress : Bool) : Nil
-      Dir.mkdir_p(File.dirname(target))
-      if compress
-        tmp = "#{target}.tmp"
-        begin
-          File.open(tmp, "w") do |output|
-            Compress::Gzip::Writer.open(output) do |gzip|
-              File.open(source) { |input| IO.copy(input, gzip) }
-            end
-          end
-          File.delete?(target)
-          File.rename(tmp, target)
-        rescue ex
-          File.delete?(tmp)
-          raise ex
-        end
-        File.delete(source)
-      else
-        File.delete?(target)
-        File.rename(source, target)
-      end
+    private def archived?(name : String) : Bool
+      File.exists?(name) || File.exists?("#{name}#{PENDING_SUFFIX}")
+    end
+
+    private def delete_archive(name : String) : Nil
+      File.delete?(name)
+      File.delete?("#{name}#{PENDING_SUFFIX}")
     end
 
     private def rename(from : String, to : String) : Nil
-      File.rename(from, to) if File.exists?(from)
+      {"", PENDING_SUFFIX}.each do |suffix|
+        File.rename("#{from}#{suffix}", "#{to}#{suffix}") if File.exists?("#{from}#{suffix}")
+      end
     end
   end
 
   # A `FileAppender` that archives the file according to a triggering policy
   # and rollover strategy, equivalent of Log4j's `RollingFileAppender`.
+  #
+  # Archives are compressed in a separate fiber, one at a time: a rollover that
+  # comes before the previous archive is compressed waits for it, as does `stop`.
   #
   # ```
   # Log4cr::RollingFileAppender.new("Rolling", "logs/app.log", "logs/app-%i.log.gz",
@@ -185,6 +225,8 @@ module Log4cr
     getter strategy : DefaultRolloverStrategy
     @size : Int64 = 0
     @file_time : Time = Time.local
+    # Closed when the running compression ends.
+    @compression : Channel(Nil)?
 
     def initialize(name : String, file_name : String, file_pattern : String, layout : Layout = PatternLayout.new, *,
                    @policy : SizeBasedTriggeringPolicy, @strategy : DefaultRolloverStrategy = DefaultRolloverStrategy.new,
@@ -198,6 +240,12 @@ module Log4cr
       @mutex.synchronize { sync_file_state }
     end
 
+    def stop : Nil
+      super
+    ensure
+      @mutex.synchronize { wait_for_compression }
+    end
+
     private def write(data : String) : Nil
       rollover if @policy.triggering?(@size)
       super
@@ -209,7 +257,9 @@ module Log4cr
       rolled = false
       begin
         if File.exists?(file_name) && File.size(file_name) > 0
-          @strategy.rollover(file_name, @file_pattern, @file_time)
+          wait_for_compression
+          target = @strategy.archive(file_name, @file_pattern, @file_time)
+          start_compression(target) if @file_pattern.compressed?
         end
         rolled = true
       rescue ex
@@ -221,6 +271,22 @@ module Log4cr
       else
         @size = 0_i64
       end
+    end
+
+    private def start_compression(target : String) : Nil
+      done = @compression = Channel(Nil).new
+      spawn(name: "log4cr-compress") do
+        @strategy.compress(target)
+      rescue ex
+        Log4cr.status_error("Compression of #{target} failed", ex)
+      ensure
+        done.close
+      end
+    end
+
+    private def wait_for_compression : Nil
+      @compression.try &.receive?
+      @compression = nil
     end
 
     private def sync_file_state : Nil

@@ -27,12 +27,25 @@ module Log4cr
     @@start_time
   end
 
+  # Where internal errors and warnings are written.
+  class_property status_io : IO = STDERR
+
   # Reports an internal error (equivalent of Log4j's StatusLogger).
   def self.status_error(message : String, ex : Exception? = nil) : Nil
-    STDERR << "log4cr ERROR " << message
-    STDERR << ": " << ex.class.name << ": " << ex.message if ex
-    STDERR << '\n'
-    STDERR.flush
+    write_status("ERROR", message, ex)
+  end
+
+  # Reports an internal warning, e.g. an ignored configuration key.
+  def self.status_warn(message : String, ex : Exception? = nil) : Nil
+    write_status("WARN", message, ex)
+  end
+
+  private def self.write_status(level : String, message : String, ex : Exception?) : Nil
+    io = status_io
+    io << "log4cr " << level << ' ' << message
+    io << ": " << ex.class.name << ": " << ex.message if ex
+    io << '\n'
+    io.flush
   end
 
   # Builds a new `Configuration`, yields it, and installs it into the global context.

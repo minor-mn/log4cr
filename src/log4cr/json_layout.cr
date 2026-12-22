@@ -18,6 +18,9 @@ module Log4cr
   #   Takes precedence over *include_time_millis* and `"instant"`.
   # * *additional_fields*: extra string fields added to every event (Log4j's `KeyValuePair`).
   #
+  # An additional field may not have the name of a field the layout writes itself.
+  # Invalid UTF-8 is replaced by U+FFFD.
+  #
   # The exception's `cause` is written as a nested `"cause"` object.
   class JsonLayout < Layout
     ISO8601_PATTERN = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"
@@ -38,24 +41,38 @@ module Log4cr
         resolved = pattern.compare("ISO8601", case_insensitive: true) == 0 ? ISO8601_PATTERN : pattern
         @date_format = DateFormat.new(resolved)
       end
+      if key = @additional_fields.each_key.find { |name| own_field?(name) }
+        raise ConfigurationError.new("JsonLayout: additional field '#{key}' conflicts with a field of the layout")
+      end
     end
 
     def format(event : LogEvent, io : IO) : Nil
       JSON.build(io) do |json|
         json.object do
           write_time(json, event.timestamp)
-          json.field "thread", event.thread_name
+          json.field "thread", event.thread_name.scrub
           json.field "level", event.level.name
-          json.field "loggerName", event.logger_name
-          json.field "message", event.formatted_message
+          json.field "loggerName", event.logger_name.scrub
+          json.field "message", event.formatted_message.scrub
           if thrown = event.thrown
             json.field("thrown") { write_thrown(json, thrown) }
           end
           write_source(json, event) if location_info?
-          @additional_fields.each { |key, value| json.field key, value }
+          @additional_fields.each { |key, value| json.field key.scrub, value.scrub }
         end
       end
       io << '\n'
+    end
+
+    private def own_field?(name : String) : Bool
+      case name
+      when "thread", "level", "loggerName", "message", "thrown" then true
+      when "source"                                             then location_info?
+      when "timestamp"                                          then !@date_format.nil?
+      when "timeMillis"                                         then @date_format.nil? && include_time_millis?
+      when "instant"                                            then @date_format.nil? && !include_time_millis?
+      else                                                           false
+      end
     end
 
     private def write_time(json : JSON::Builder, time : Time) : Nil
@@ -77,9 +94,10 @@ module Log4cr
       json.object do
         json.field "name", ex.class.name
         if message = ex.message
-          json.field "message", message
+          json.field "message", message.scrub
         end
         if include_stacktrace? && (frames = ex.backtrace?)
+          frames = frames.map(&.scrub)
           if stacktrace_as_string?
             json.field "extendedStackTrace", frames.join('\n')
           else
@@ -98,7 +116,7 @@ module Log4cr
       return unless file || line
       json.field "source" do
         json.object do
-          json.field "file", File.basename(file) if file
+          json.field "file", File.basename(file).scrub if file
           json.field "line", line if line
         end
       end

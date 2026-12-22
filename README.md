@@ -30,6 +30,7 @@ end
 log = Log4cr::LogManager.get_logger("main")
 log.info("pid={}", Process.pid)
 log.debug { expensive_dump }         # the block runs only if DEBUG is enabled
+log.error(object, ex)                # any object can be logged, optionally with an exception
 log.warn("retrying", exception: ex)  # the exception can also be passed explicitly
 log.debug_enabled?                   # equivalent of isDebugEnabled()
 ```
@@ -70,8 +71,8 @@ Configuration:
         pattern: "%d %p %c - %m%n"
     RollingFile:
       name: Rolling
-      fileName: logs/app.log
-      filePattern: "logs/app-%d{yyyy-MM-dd}-%i.log.gz"
+      fileName: logs/rolling.log
+      filePattern: "logs/rolling-%d{yyyy-MM-dd}-%i.log.gz"
       PatternLayout:
         pattern: "%d %p %c - %m%n"
       Policies:
@@ -93,13 +94,19 @@ Configuration:
             level: info
 ```
 
+Each file must belong to a single appender. If another appender writes to the file of a `RollingFile`, its output is lost after a rollover.
+
+Unsupported keys and `${...}` are reported on STDERR and otherwise ignored.
+
 The configuration is looked up in this order:
 
 1. The file named by the `LOG4CR_CONFIGURATION_FILE` environment variable
 2. `log4cr.yaml` or `log4cr.yml` in the current directory
 3. If neither is found, the default configuration (ERROR level, console output)
 
-To load a file explicitly, use `Log4cr::Configurator.configure("path/to/log4cr.yaml")`.
+If the configuration cannot be loaded or its appenders cannot be started (e.g. a log file cannot be opened), the error is reported on STDERR and the default configuration is used.
+
+To load a file explicitly, use `Log4cr::Configurator.configure("path/to/log4cr.yaml")`. This raises if the configuration is invalid or cannot be started.
 
 ### Size-based rollover
 
@@ -112,7 +119,7 @@ Log4cr::RollingFileAppender.new("Rolling", "logs/app.log", "logs/app-%i.log.gz",
   strategy: Log4cr::DefaultRolloverStrategy.new(max: 5))
 ```
 
-- `filePattern`: `%i` is the archive index and `%d{yyyy-MM-dd}` is the time the rolled file was started. A pattern ending in `.gz` gzips the archive.
+- `filePattern`: `%i` is the archive index (`%03i` pads it with zeros) and `%d{yyyy-MM-dd}` is the time the rolled file was started. A pattern ending in `.gz` gzips the archive in a separate fiber; until then, or if compression fails, the archive has the suffix `.pending`.
 - `DefaultRolloverStrategy`: `max` (default 7), `min` (default 1) and `fileIndex`
   - `max` (default): newer archives get higher indexes. When the limit is reached, the oldest is deleted and the rest shift down.
   - `min`: the newest archive is always `min`. Older ones shift up, and any past `max` is deleted.
@@ -139,6 +146,8 @@ Log4cr::FileAppender.new("Json", "logs/app.ndjson",
 | `include_time_millis` (`includeTimeMillis`) | `false` | Writes `"timeMillis"` instead of `"instant"` |
 | `timestamp_format` (`timestampFormat`) | none | Writes `"timestamp"` formatted with a `DateFormat` pattern, or `"ISO8601"` (`yyyy-MM-dd'T'HH:mm:ss.SSSXXX`) |
 | `additional_fields` (`KeyValuePair`) | none | Extra string fields added to every event |
+
+An additional field cannot have the name of a field the layout writes itself (`message`, `level`, ...). Invalid UTF-8 is replaced by U+FFFD.
 
 An exception's `cause` is written as a nested `"cause"` object inside `thrown`.
 
@@ -181,6 +190,8 @@ File:
 | `%F` / `%file`, `%L` / `%line` | File name and line number of the logging call |
 | `%r` / `%relative` | Milliseconds since the library was loaded |
 | `%n`, `%%` | Line separator, `%` |
+
+Log4j 2 specifiers that are not in this table (`%pid`, `%marker`, ...) raise a `ConfigurationError`.
 
 Format modifiers such as `%-5p`, `%20.30c` and `%.-10m` are supported.
 

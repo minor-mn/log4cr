@@ -86,4 +86,32 @@ describe Log4cr::YamlConfiguration do
       Log4cr::YamlConfiguration.new("Configuration: {Loggers: {Root: {level: loud}}}")
     end
   end
+
+  it "warns about ignored keys and property substitution" do
+    output = capture_status do
+      Log4cr::YamlConfiguration.new(<<-YAML)
+        Configuration:
+          status: warn
+          Properties: {}
+          Appenders:
+            RollingFile:
+              name: R
+              fileName: "${LOGDIR}/a.log"
+              filePattern: a-%i.log
+              immediateFlsh: false
+              Policies:
+                TimeBasedTriggeringPolicy: {}
+                SizeBasedTriggeringPolicy: {size: 1 MB}
+        YAML
+    end
+    output.lines.size.should eq(4)
+    output.should contain("'Properties'")
+    output.should contain("'immediateFlsh'")
+    output.should contain("'TimeBasedTriggeringPolicy'")
+    output.should contain("${LOGDIR}/a.log")
+  end
+
+  it "reports syntax errors as configuration errors" do
+    expect_raises(Log4cr::ConfigurationError, /Invalid YAML/) { Log4cr::YamlConfiguration.new("a: [") }
+  end
 end

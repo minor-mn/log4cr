@@ -31,7 +31,7 @@ module Log4cr
     # if it does not exist yet (like `Level.forName`).
     def self.for_name(name : String, int_level : Int32) : Level
       raise ArgumentError.new("Illegal level int_level less than zero: #{int_level}") if int_level < 0
-      key = name.upcase
+      key = name.strip.upcase
       @@mutex.synchronize do
         @@registry[key] ||= new(key, int_level)
       end
