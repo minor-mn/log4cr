@@ -49,7 +49,8 @@ module Log4cr
     end
 
     # Logs *message* at *level*. A `String` with extra arguments is treated as
-    # a `{}` pattern; any other object is converted with `to_s`.
+    # a `{}` pattern; any other object is converted with `to_s` and may be
+    # followed by an exception (`logger.error(object, ex)`).
     def log(level : Level, message : Message, *, exception : Exception? = nil, file : String = __FILE__, line : Int32 = __LINE__) : Nil
       return unless enabled?(level)
       dispatch(level, message, exception, file, line)
@@ -70,7 +71,7 @@ module Log4cr
 
     def log(level : Level, message, *args, exception : Exception? = nil, file : String = __FILE__, line : Int32 = __LINE__) : Nil
       return unless enabled?(level)
-      dispatch(level, build_single_message(message), exception, file, line)
+      dispatch(level, build_single_message(message), exception || trailing_exception(*args), file, line)
     end
 
     # Logs the block's value at *level*; the block runs only if enabled.
@@ -102,7 +103,7 @@ module Log4cr
 
       def {{name.id}}(message, *args, exception : Exception? = nil, file : String = __FILE__, line : Int32 = __LINE__) : Nil
         return unless enabled?({{level}})
-        dispatch({{level}}, build_single_message(message), exception, file, line)
+        dispatch({{level}}, build_single_message(message), exception || trailing_exception(*args), file, line)
       end
 
       def {{name.id}}(*, exception : Exception? = nil, file : String = __FILE__, line : Int32 = __LINE__, &) : Nil
@@ -130,6 +131,15 @@ module Log4cr
       event = LogEvent.new(@name, level, message, exception || message.throwable,
         Time.local, LogEvent.current_thread_name, file, line)
       @logger_config.log(event)
+    end
+
+    # The exception passed as the last argument after a non-`String` message.
+    private def trailing_exception(*args) : Exception?
+      args.last?.as?(Exception)
+    end
+
+    private def trailing_exception : Exception?
+      nil
     end
 
     private def build_single_message(message : Message) : Message

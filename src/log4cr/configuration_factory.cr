@@ -5,8 +5,8 @@ module Log4cr
   # 2. `log4cr.yaml` or `log4cr.yml` in the current directory
   # 3. `DefaultConfiguration`
   #
-  # If the file cannot be loaded, the error is reported on STDERR and the
-  # default configuration is used.
+  # If the file cannot be loaded, or its appenders cannot be started, the error
+  # is reported on STDERR and the default configuration is used.
   module ConfigurationFactory
     CONFIGURATION_FILE_ENV = "LOG4CR_CONFIGURATION_FILE"
     DEFAULT_FILE_NAMES     = {"log4cr.yaml", "log4cr.yml"}

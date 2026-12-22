@@ -117,4 +117,21 @@ describe Log4cr::JsonLayout do
     plain.timestamp_format.should be_nil
     plain.additional_fields.should be_empty
   end
+
+  it "writes valid JSON for invalid UTF-8" do
+    invalid = String.new(Bytes[0x61, 0xff, 0x62])
+    event = make_event(invalid, logger: invalid, thrown: Exception.new(invalid))
+    line = Log4cr::JsonLayout.new(additional_fields: {"field" => invalid}).to_serializable(event)
+    line.valid_encoding?.should be_true
+    json = JSON.parse(line)
+    json["message"].should eq("a\uFFFDb")
+    json["thrown"]["message"].should eq("a\uFFFDb")
+    json["field"].should eq("a\uFFFDb")
+  end
+
+  it "rejects additional fields that conflict with its own" do
+    expect_raises(Log4cr::ConfigurationError, /'message'/) { Log4cr::JsonLayout.new(additional_fields: {"message" => "x"}) }
+    expect_raises(Log4cr::ConfigurationError, /'source'/) { Log4cr::JsonLayout.new(location_info: true, additional_fields: {"source" => "x"}) }
+    Log4cr::JsonLayout.new(additional_fields: {"source" => "x", "timestamp" => "y"})
+  end
 end

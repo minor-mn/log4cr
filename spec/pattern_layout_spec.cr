@@ -93,4 +93,16 @@ describe Log4cr::DateFormat do
   it "rejects unsupported letters" do
     expect_raises(Log4cr::ConfigurationError) { Log4cr::DateFormat.new("Q") }
   end
+
+  it "rejects unsupported Log4j specifiers that start with a supported name" do
+    %w(%pid %processId %marker %mdc{a} %class %replace{%m}{a}{b} %notEmpty{%m} %tid %threadId).each do |pattern|
+      expect_raises(Log4cr::ConfigurationError, /Unsupported conversion specifier/) { Log4cr::PatternLayout.new(pattern) }
+    end
+    render("%nfoo%mbar").should eq("\nfoohellobar")
+  end
+
+  it "reports out of range numbers as configuration errors" do
+    expect_raises(Log4cr::ConfigurationError) { Log4cr::PatternLayout.new("%99999999999m") }
+    expect_raises(Log4cr::ConfigurationError) { Log4cr::PatternLayout.new("%c{99999999999}") }
+  end
 end

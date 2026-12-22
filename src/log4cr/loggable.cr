@@ -12,6 +12,9 @@ module Log4cr
   #   end
   # end
   # ```
+  #
+  # When included in a module, the types including that module get their own
+  # logger too.
   module Loggable
     # :nodoc:
     macro __define_logger(type_name)
@@ -40,6 +43,12 @@ module Log4cr
       def logger : ::Log4cr::Logger
         self.class.logger
       end
+
+      {% if @type.module? %}
+        macro included
+          include ::Log4cr::Loggable
+        end
+      {% end %}
 
       macro inherited
         {% verbatim do %}

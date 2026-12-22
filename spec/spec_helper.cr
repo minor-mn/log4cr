@@ -25,3 +25,14 @@ end
 def render(pattern : String, event = make_event, **opts) : String
   Log4cr::PatternLayout.new(pattern, **opts).to_serializable(event)
 end
+
+# Returns what log4cr reports (normally on STDERR) while the block runs.
+def capture_status(&) : String
+  previous = Log4cr.status_io
+  io = IO::Memory.new
+  Log4cr.status_io = io
+  yield
+  io.to_s
+ensure
+  Log4cr.status_io = previous if previous
+end

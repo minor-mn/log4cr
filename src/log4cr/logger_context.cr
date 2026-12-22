@@ -27,16 +27,18 @@ module Log4cr
       @mutex.synchronize { @loggers.values }
     end
 
-    # Installs *config*: starts it, re-binds every logger, then stops the old one.
+    # Installs *config*: starts it, re-binds every logger, then stops the old one
+    # (except the appenders both of them use).
     def configuration=(config : Configuration) : Configuration
       old = @mutex.synchronize do
         config.start unless config.started?
         previous = @configuration
         @configuration = config
+        @stopped = false
         refresh_loggers
         previous
       end
-      old.stop unless old.same?(config)
+      old.stop(successor: config) unless old.same?(config)
       config
     end
 
@@ -57,6 +59,14 @@ module Log4cr
     # Re-binds loggers after the configuration was modified directly.
     def update_loggers : Nil
       @mutex.synchronize { refresh_loggers }
+    end
+
+    # Starts the configuration again after `stop`.
+    def start : Nil
+      @mutex.synchronize do
+        @configuration.start unless @configuration.started?
+        @stopped = false
+      end
     end
 
     def stop : Nil

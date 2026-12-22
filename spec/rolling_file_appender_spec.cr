@@ -137,4 +137,30 @@ describe Log4cr::RollingFileAppender do
     appender.stop
     File.read(File.join(dir, "app.log")).should eq("msg1......\nmsg2\nmsg3\n")
   end
+
+  it "pads the index with %0Ni" do
+    dir = rolling_dir
+    write_events(rolling(dir, "app-%03i.log"), 3)
+    Dir.children(dir).sort.should eq(["app-001.log", "app-002.log", "app.log"])
+    expect_raises(Log4cr::ConfigurationError, /%3i/) { Log4cr::FilePattern.new("app-%3i.log") }
+  end
+
+  it "gzips every archive when rollovers follow each other" do
+    {Log4cr::DefaultRolloverStrategy::FileIndex::Max, Log4cr::DefaultRolloverStrategy::FileIndex::Min}.each do |file_index|
+      dir = rolling_dir
+      write_events(rolling(dir, "app-%i.log.gz", max: 3, file_index: file_index), 6)
+      Dir.children(dir).sort.should eq(["app-1.log.gz", "app-2.log.gz", "app-3.log.gz", "app.log"])
+      archives = (1..3).map { |i| File.open(File.join(dir, "app-#{i}.log.gz")) { |f| Compress::Gzip::Reader.open(f, &.gets_to_end) } }
+      archives.reverse! if file_index.min?
+      archives.should eq(["msg3......\n", "msg4......\n", "msg5......\n"])
+    end
+  end
+
+  it "keeps the uncompressed archive when compression fails" do
+    dir = rolling_dir
+    Dir.mkdir_p(File.join(dir, "app-1.log.gz.tmp")) # the temporary file cannot be created
+    capture_status { write_events(rolling(dir, "app-%i.log.gz"), 3) }.should contain("Compression of")
+    File.read(File.join(dir, "app-1.log.gz.pending")).should eq("msg1......\n")
+    File.exists?(File.join(dir, "app-2.log.gz")).should be_true
+  end
 end

@@ -9,6 +9,18 @@ module SpecApp
     end
   end
 
+  module Mixin
+    include Log4cr::Loggable
+
+    def mixed
+      logger.info("mixed")
+    end
+  end
+
+  class MixinUser
+    include Mixin
+  end
+
   class SubService < Service
   end
 
@@ -67,5 +79,41 @@ describe Log4cr::LogManager do
     Log4cr::LogManager.shutdown
     Log4cr::LogManager.root_logger.level.should be(Log4cr::Level::ERROR)
     Log4cr::LogManager.context.configuration.should be_a(Log4cr::DefaultConfiguration)
+  end
+
+  it "gives types including a Loggable module their own logger" do
+    io = configure_memory("%c %m%n")
+    SpecApp::MixinUser.new.mixed
+    SpecApp::Mixin.logger.name.should eq("SpecApp::Mixin")
+    io.to_s.should eq("SpecApp::MixinUser mixed\n")
+  end
+
+  it "falls back to the default configuration when an appender cannot start" do
+    Log4cr::LogManager.shutdown
+    Dir.mkdir_p(SPEC_TMP)
+    path = File.join(SPEC_TMP, "unopenable.yaml")
+    File.write(path, "Configuration: {Appenders: {File: {name: F, fileName: /dev/null/app.log}}}")
+    previous = ENV["LOG4CR_CONFIGURATION_FILE"]?
+    ENV["LOG4CR_CONFIGURATION_FILE"] = path
+    begin
+      output = capture_status { Log4cr::LogManager.get_logger("x") }
+      output.should contain("Unable to start the configuration")
+      Log4cr::LogManager.context.configuration.should be_a(Log4cr::DefaultConfiguration)
+    ensure
+      ENV["LOG4CR_CONFIGURATION_FILE"] = previous
+    end
+  end
+
+  it "resumes the same configuration for logging after the exit hook" do
+    path = File.join(SPEC_TMP, "exit.log")
+    Log4cr.configure do |config|
+      config.add_appender(Log4cr::FileAppender.new("File", path, append: false, immediate_flush: false))
+      config.root(Log4cr::Level::INFO, ["File"])
+    end
+    SpecApp::Service.new.work
+    Log4cr::LogManager.stop_at_exit
+    SpecApp::Service.new.work
+    Log4cr::LogManager.stop_at_exit
+    File.read(path).should eq("working\nworking\n")
   end
 end

@@ -25,6 +25,7 @@ module Log4cr
 
     def stop : Nil
       @mutex.synchronize { @io.try &.flush }
+    ensure
       super
     end
   end

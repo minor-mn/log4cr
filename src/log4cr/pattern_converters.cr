@@ -136,12 +136,16 @@ module Log4cr
     def initialize(option : String? = nil)
       return unless option
       if option.matches?(/\A-?\d+\z/)
-        @count = option.to_i
+        @count = parse_precision(option)
       elsif m = option.match(/\A(\d+)\.\z/)
-        @abbreviate = m[1].to_i
+        @abbreviate = parse_precision(m[1])
       else
         raise ConfigurationError.new("Invalid %logger precision: #{option}")
       end
+    end
+
+    private def parse_precision(digits : String) : Int32
+      digits.to_i? || raise ConfigurationError.new("%logger precision out of range: #{digits}")
     end
 
     def format(event : LogEvent, io : IO) : Nil
@@ -227,7 +231,7 @@ module Log4cr
                when nil, "full" then Int32::MAX
                when "none"      then 0
                when "short"     then 1
-               when /\A\d+\z/   then option.to_i
+               when /\A\d+\z/   then option.to_i? || Int32::MAX
                else                  raise ConfigurationError.new("Invalid %throwable option: #{option}")
                end
     end
