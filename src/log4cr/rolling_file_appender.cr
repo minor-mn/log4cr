@@ -1,4 +1,4 @@
-require "compress/gzip"
+require "gz"
 
 module Log4cr
   # Parses sizes such as `"10 MB"`, `"500KB"`, `"1.5 GB"` or `"1024"` (bytes),
@@ -156,7 +156,7 @@ module Log4cr
       tmp = "#{target}.tmp"
       begin
         File.open(tmp, "w") do |output|
-          Compress::Gzip::Writer.open(output) do |gzip|
+          GZ::Gzip::Writer.open(output) do |gzip|
             File.open(pending) do |input|
               buffer = Bytes.new(64 * 1024)
               while (count = input.read(buffer)) > 0

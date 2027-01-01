@@ -76,7 +76,7 @@ describe Log4cr::RollingFileAppender do
     archive = File.join(dir, "archive", "app-#{date}-1.log.gz")
     File.exists?(archive).should be_true
     File.exists?(archive.chomp(".gz")).should be_false
-    File.open(archive) { |f| Compress::Gzip::Reader.open(f, &.gets_to_end) }.should eq("msg1......\n")
+    File.open(archive) { |f| GZ::Gzip::Reader.open(f, &.gets_to_end) }.should eq("msg1......\n")
   end
 
   it "validates the strategy" do
@@ -150,7 +150,7 @@ describe Log4cr::RollingFileAppender do
       dir = rolling_dir
       write_events(rolling(dir, "app-%i.log.gz", max: 3, file_index: file_index), 6)
       Dir.children(dir).sort.should eq(["app-1.log.gz", "app-2.log.gz", "app-3.log.gz", "app.log"])
-      archives = (1..3).map { |i| File.open(File.join(dir, "app-#{i}.log.gz")) { |f| Compress::Gzip::Reader.open(f, &.gets_to_end) } }
+      archives = (1..3).map { |i| File.open(File.join(dir, "app-#{i}.log.gz")) { |f| GZ::Gzip::Reader.open(f, &.gets_to_end) } }
       archives.reverse! if file_index.min?
       archives.should eq(["msg3......\n", "msg4......\n", "msg5......\n"])
     end
